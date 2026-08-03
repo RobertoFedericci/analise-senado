@@ -46,13 +46,18 @@ for fp in sorted(glob.glob(f"{SRC}/processo_*.json")):
         ano=None
         try: ano=int((x.get("dataApresentacao") or "")[:4])
         except: pass
-        matters.append({"id":x.get("identificacao"),"a":ano,"tp":CURTO.get(x["tipoDocumento"],"?"),
+        # ano em que o Senado efetivamente deliberou/aprovou (distinto do ano de apresentação)
+        ano_del=None
+        try: ano_del=int((x.get("dataDeliberacao") or "")[:4])
+        except: pass
+        matters.append({"id":x.get("identificacao"),"a":ano,"ad":ano_del,"tp":CURTO.get(x["tipoDocumento"],"?"),
             "tm":tema(x.get("ementa")),"n":1 if virou_norma(x.get("situacaoAtual")) else 0,
             "em":em,"ef":em+rel+PESO.get(x["tipoDocumento"],1),
             "e":(x.get("ementa") or "").strip(),"u":x.get("urlDocumento")})
 
 anos=list(range(2017,2027))
 aprov=[sum(1 for m in matters if m["a"]==y) for y in anos]
+delib=[sum(1 for m in matters if m["ad"]==y) for y in anos]
 esfa=[sum(m["ef"] for m in matters if m["a"]==y) for y in anos]
 tc=collections.Counter(m["tm"] for m in matters)
 te=collections.Counter(); [te.__setitem__(m["tm"],te[m["tm"]]+m["ef"]) for m in matters]
@@ -68,7 +73,7 @@ grupos=[]
 for g,ts in GRP.items():
     n=sum(1 for m in matters if m["tm"] in ts); e=sum(m["ef"] for m in matters if m["tm"] in ts)
     grupos.append({"g":g,"pc":round(100*n/TN,1),"pe":round(100*e/TE,1)})
-DATA={"anos":anos,"aprov":aprov,"esf":esfa,"temas":temas,"grupos":grupos,
+DATA={"anos":anos,"aprov":aprov,"delib":delib,"esf":esfa,"temas":temas,"grupos":grupos,
  "total":TN,"norma":round(100*sum(m["n"] for m in matters)/TN),
  "matters":sorted(matters,key=lambda m:(-m["ef"]))}
 print(f"matérias: {TN} | temas: {len(temas)} | payload ~{len(json.dumps(DATA,ensure_ascii=False))//1024} KB")
@@ -143,9 +148,18 @@ small{color:var(--mut)}
 <div class=kpi><b id=kn></b><span>viraram norma jurídica</span></div>
 <div class=kpi><b id=ktem></b><span>grandes temas</span></div>
 </div>
-<div class=card><h3>Matérias aprovadas por ano</h3><svg id=cAprov viewBox="0 0 640 260"></svg>
-<small>Por ano de apresentação da matéria. Os anos mais recentes tendem a ficar subestimados: parte das matérias ainda tramita.</small></div>
-<div class=card><h3>Esforço legislativo por ano</h3><svg id=cEsf viewBox="0 0 640 260"></svg>
+<div class=box><b>Dois recortes diferentes do mesmo conjunto.</b> Uma matéria é <i>apresentada</i> num ano e
+<i>deliberada</i> (aprovada) em outro, muitas vezes anos depois. Por isso os dois gráficos abaixo somam o mesmo
+total, mas distribuem esse total ao longo do tempo de formas distintas: o primeiro responde "de que safra vem
+o que foi aprovado", o segundo responde "quanto o Senado aprovou naquele ano".</div>
+<div class=card><h3>1. Matérias aprovadas, por ano de <u>apresentação</u></h3><svg id=cAprov viewBox="0 0 640 260"></svg>
+<small>Ano em que a matéria foi proposta &mdash; a aprovação pode ter ocorrido em qualquer ano posterior.
+Os anos mais recentes ficam subestimados: parte das matérias ainda tramita e ainda não foi aprovada.</small></div>
+<div class=card><h3>2. Matérias aprovadas, por ano da <u>deliberação</u></h3><svg id=cDelib viewBox="0 0 640 260"></svg>
+<small>Ano em que o Senado efetivamente deliberou e aprovou a matéria &mdash; é a medida de produção do ano.
+Como o recorte só inclui matérias apresentadas de 2017 em diante, 2017 e 2018 ficam subestimados: o que foi
+aprovado nesses anos mas proposto antes de 2017 está fora da base.</small></div>
+<div class=card><h3>3. Esforço legislativo por ano de apresentação</h3><svg id=cEsf viewBox="0 0 640 260"></svg>
 <small>Esforço = emendas + relatorias + peso do tipo (PEC e PLP pesam mais). Mede deliberação, não apenas contagem.</small></div>
 </section>
 
@@ -171,7 +185,8 @@ Ponderado por esforço, esse peso cai bastante, e a legislação que toca o coti
 </div>
 <footer><div class=wrap>
 Fonte: dados abertos do Senado Federal. Recorte: proposições substantivas (PL, PLP, PEC, PDL, MPV, PRS)
-com situação de aprovação, apresentadas entre 2017 e 2026. Classificação temática por palavras-chave na ementa.
+com situação de aprovação, <b>apresentadas</b> entre 2017 e 2026 (a deliberação que as aprovou pode ter ocorrido
+em qualquer ano do período). Classificação temática por palavras-chave na ementa.
 </div></footer>
 <script>
 const D=__DATA__;
@@ -180,16 +195,19 @@ document.getElementById('kt').textContent=fmt(D.total);
 document.getElementById('kn').textContent=D.norma+'%';
 document.getElementById('ktem').textContent=D.temas.length;
 
-function barChart(id,labels,values,color){
+function barChart(id,labels,values,color,escala){
   const W=640,H=260,ml=52,mr=12,mt=12,mb=34,n=values.length;
-  const max=Math.max(1,...values), bw=(W-ml-mr)/n*0.62, gap=(W-ml-mr)/n;
+  const max=Math.max(1,escala||0,...values), bw=(W-ml-mr)/n*0.62, gap=(W-ml-mr)/n;
   const Y=v=>H-mb-(v/max)*(H-mt-mb);
   let s=`<line x1="${ml}" y1="${H-mb}" x2="${W-mr}" y2="${H-mb}" stroke="#ccc"></line>`;
   [0,.5,1].forEach(f=>{const v=max*f,y=Y(v);s+=`<line x1="${ml}" y1="${y}" x2="${W-mr}" y2="${y}" stroke="#eee"></line><text x="${ml-6}" y="${y+3}" font-size="10" text-anchor="end" fill="#5b6b62">${fmt(Math.round(v))}</text>`;});
   values.forEach((v,i)=>{const x=ml+gap*i+(gap-bw)/2,y=Y(v);s+=`<rect x="${x}" y="${y}" width="${bw}" height="${H-mb-y}" fill="${color}" rx="2"></rect><text x="${x+bw/2}" y="${H-mb+15}" font-size="10" text-anchor="middle" fill="#5b6b62">${labels[i]}</text><text x="${x+bw/2}" y="${y-4}" font-size="9" text-anchor="middle" fill="#1c2b22">${fmt(v)}</text>`;});
   document.getElementById(id).innerHTML=s;
 }
-barChart('cAprov',D.anos,D.aprov,'#2e9e63');
+// os dois primeiros gráficos compartilham a mesma escala do eixo Y, para comparação visual honesta
+const maxAno=Math.max(...D.aprov,...D.delib);
+barChart('cAprov',D.anos,D.aprov,'#2e9e63',maxAno);
+barChart('cDelib',D.anos,D.delib,'#1f7a4d',maxAno);
 barChart('cEsf',D.anos,D.esf,'#b8702a');
 
 // materialidade
